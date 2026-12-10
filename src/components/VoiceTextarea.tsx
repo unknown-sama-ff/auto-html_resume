@@ -11,7 +11,7 @@ import {
   type SpeechRecognitionLike,
 } from '../lib/voiceInput';
 
-export type VoiceTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> & {
+type VoiceTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> & {
   value: string;
   onChange: (value: string) => void;
   label: string;
@@ -24,16 +24,13 @@ type SelectionSnapshot = {
   end: number;
 };
 
-const defaultLang = 'zh-CN';
-
-export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disabled, ...textareaProps }: VoiceTextareaProps) {
+export function VoiceTextarea({ value, onChange, label, lang = 'zh-CN', disabled, ...textareaProps }: VoiceTextareaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const voiceButtonRef = useRef<HTMLButtonElement>(null);
   const consentCancelRef = useRef<HTMLButtonElement>(null);
   const consentConfirmRef = useRef<HTMLButtonElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const snapshotRef = useRef<SelectionSnapshot | null>(null);
-  const transcriptRef = useRef('');
   const finalTranscriptRef = useRef('');
   const cancelledRef = useRef(false);
   const failedRef = useRef(false);
@@ -57,43 +54,36 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
       recognition.onend = null;
     }
     snapshotRef.current = null;
-    transcriptRef.current = '';
     finalTranscriptRef.current = '';
   }, []);
 
-  const finish = useCallback((cancel: boolean, message = '') => {
-    cancelledRef.current = cancel;
-    if (cancel) restoreSnapshot();
-    if (message) setStatus(message);
+  const reportStartFailure = useCallback(() => {
+    restoreSnapshot();
+    clearRecognition();
     setRecording(false);
-  }, [restoreSnapshot]);
+    setStatus(mapVoiceRecognitionError('start-failed'));
+  }, [clearRecognition, restoreSnapshot]);
 
   const stopRecognition = useCallback((cancel = false) => {
     const recognition = recognitionRef.current;
-    if (!recognition) {
-      if (cancel) finish(true);
-      return;
-    }
+    if (!recognition && !cancel) return;
     cancelledRef.current = cancel;
     if (cancel) {
       restoreSnapshot();
       try {
-        recognition.abort?.();
+        recognition?.abort?.();
       } catch {
         // Some browser implementations throw when aborting an already-ended recognition.
       }
     } else {
       try {
-        recognition.stop();
+        recognition?.stop();
       } catch {
-        restoreSnapshot();
-        clearRecognition();
-        setRecording(false);
-        setStatus(mapVoiceRecognitionError('start-failed'));
+        reportStartFailure();
       }
     }
     setRecording(false);
-  }, [clearRecognition, finish, restoreSnapshot]);
+  }, [reportStartFailure, restoreSnapshot]);
 
   const startRecognition = useCallback(() => {
     if (disabled || recording) return;
@@ -107,7 +97,6 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     const start = textarea?.selectionStart ?? value.length;
     const end = textarea?.selectionEnd ?? start;
     snapshotRef.current = { value, start, end };
-    transcriptRef.current = '';
     finalTranscriptRef.current = '';
     cancelledRef.current = false;
     failedRef.current = false;
@@ -117,8 +106,7 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     try {
       recognition = new Constructor();
     } catch {
-      restoreSnapshot();
-      setStatus(mapVoiceRecognitionError('start-failed'));
+      reportStartFailure();
       return;
     }
     recognitionRef.current = recognition;
@@ -134,10 +122,9 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
       if (!mountedRef.current || cancelledRef.current) return;
       const transcript = transcriptFromResults(event.results);
       finalTranscriptRef.current = transcript.final;
-      transcriptRef.current = `${transcript.final}${transcript.interim}`;
       const snapshot = snapshotRef.current;
       if (!snapshot) return;
-      onChange(replaceTextSelection(snapshot.value, snapshot.start, snapshot.end, transcriptRef.current));
+      onChange(replaceTextSelection(snapshot.value, snapshot.start, snapshot.end, transcript.final + transcript.interim));
       setStatus(transcript.interim ? `正在识别：${transcript.interim}` : '已识别，请继续说或松开结束。');
     };
     recognition.onerror = event => {
@@ -162,12 +149,9 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     try {
       recognition.start();
     } catch {
-      restoreSnapshot();
-      setRecording(false);
-      clearRecognition();
-      setStatus(mapVoiceRecognitionError('start-failed'));
+      reportStartFailure();
     }
-  }, [clearRecognition, disabled, lang, onChange, recording, restoreSnapshot, value]);
+  }, [clearRecognition, disabled, lang, onChange, recording, reportStartFailure, restoreSnapshot, value]);
 
   const requestStart = useCallback(() => {
     if (disabled || recording) return;
@@ -183,17 +167,16 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     startRecognition();
   }, [disabled, recording, startRecognition]);
 
-  const confirmConsent = useCallback(() => {
-    saveVoiceConsent();
-    setPendingConsent(false);
-    setStatus('已允许语音识别，请按住按钮开始。');
-    requestAnimationFrame(() => voiceButtonRef.current?.focus());
-  }, []);
-
   const closeConsent = useCallback(() => {
     setPendingConsent(false);
     requestAnimationFrame(() => voiceButtonRef.current?.focus());
   }, []);
+
+  function confirmConsent() {
+    saveVoiceConsent();
+    setStatus('已允许语音识别，请按住按钮开始。');
+    closeConsent();
+  }
 
   const handleConsentKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
@@ -262,18 +245,12 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     return () => {
       mountedRef.current = false;
       const recognition = recognitionRef.current;
-      if (recognition) {
-        recognition.onstart = null;
-        recognition.onresult = null;
-        recognition.onerror = null;
-        recognition.onend = null;
-        try {
-          recognition.abort?.();
-        } catch {
-          // Recognition may already have ended while the component unmounts.
-        }
-      }
       clearRecognition();
+      try {
+        recognition?.abort?.();
+      } catch {
+        // Recognition may already have ended while the component unmounts.
+      }
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
@@ -314,5 +291,3 @@ export function VoiceTextarea({ value, onChange, label, lang = defaultLang, disa
     </div>}
   </div>;
 }
-
-export default VoiceTextarea;

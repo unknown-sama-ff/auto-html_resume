@@ -3,21 +3,23 @@ import { TEMPLATE_IDS, FONT_IDS, DENSITY_IDS, HEADING_IDS, templateDesign } from
 import { REASONING_EFFORTS } from './errorDiagnostics.ts';
 const shortText = z.string().max(3000);
 const lines = z.array(shortText).max(30);
+const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
+const templateId = z.enum(TEMPLATE_IDS);
 export const nodeStyleSchema = z.object({
   fontFamily: z.enum(FONT_IDS).optional(),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  color: hexColor.optional(),
   fontSize: z.number().min(8).max(48).optional(),
   fontWeight: z.union([z.literal(400), z.literal(500), z.literal(600), z.literal(700), z.literal(800)]).optional(),
   marginBottom: z.number().min(0).max(40).optional(), accent: z.boolean().optional(),
 });
 export const designSchema = z.object({
-  templateId: z.enum(TEMPLATE_IDS).default('minimal'),
+  templateId: templateId.default('minimal'),
   fontFamily: z.enum(FONT_IDS).default('sans'),
   density: z.enum(DENSITY_IDS).default('comfortable'),
   headingStyle: z.enum(HEADING_IDS).default('accent'),
-  accentColor: z.string().regex(/^#[0-9a-f]{6}$/i).default('#D96945'),
-  inkColor: z.string().regex(/^#[0-9a-f]{6}$/i).default('#263633'),
-  paperColor: z.string().regex(/^#[0-9a-f]{6}$/i).default('#FBF8F1'),
+  accentColor: hexColor.default('#D96945'),
+  inkColor: hexColor.default('#263633'),
+  paperColor: hexColor.default('#FBF8F1'),
   sectionGap: z.number().min(12).max(36).default(24),
   avatarShape: z.enum(['circle', 'square']).default('circle'),
   avatarScale: z.number().min(0.75).max(1.5).default(1),
@@ -117,37 +119,25 @@ function linesValue(value: unknown, maxItems = 30, indices?: Map<number, number>
   }
   return values.filter(Boolean).slice(0, maxItems);
 }
-function colorValue(value: unknown) { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined; }
-function numberValue(value: unknown, min: number, max: number) { return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : undefined; }
+function validFields(value: unknown, shape: Record<string, z.ZodType>): JsonObject {
+  const source = asObject(value);
+  return Object.fromEntries(Object.entries(shape).flatMap(([key, schema]) => {
+    if (source[key] === undefined) return [];
+    const parsed = schema.safeParse(source[key]);
+    return parsed.success ? [[key, parsed.data]] : [];
+  }));
+}
 
 function normalizeDesign(value: unknown) {
-  const source = asObject(value);
-  return {
-    ...(TEMPLATE_IDS.includes(source.templateId as typeof TEMPLATE_IDS[number]) ? templateDesign(source.templateId as typeof TEMPLATE_IDS[number]) : {}),
-    ...(TEMPLATE_IDS.includes(source.templateId as typeof TEMPLATE_IDS[number]) ? { templateId: source.templateId } : {}),
-    ...(FONT_IDS.includes(source.fontFamily as typeof FONT_IDS[number]) ? { fontFamily: source.fontFamily } : {}),
-    ...(DENSITY_IDS.includes(source.density as typeof DENSITY_IDS[number]) ? { density: source.density } : {}),
-    ...(HEADING_IDS.includes(source.headingStyle as typeof HEADING_IDS[number]) ? { headingStyle: source.headingStyle } : {}),
-    ...(colorValue(source.accentColor) ? { accentColor: source.accentColor } : {}),
-    ...(colorValue(source.inkColor) ? { inkColor: source.inkColor } : {}),
-    ...(colorValue(source.paperColor) ? { paperColor: source.paperColor } : {}),
-    ...(numberValue(source.sectionGap, 12, 36) !== undefined ? { sectionGap: source.sectionGap } : {}),
-    ...(source.avatarShape === 'circle' || source.avatarShape === 'square' ? { avatarShape: source.avatarShape } : {}),
-    ...(numberValue(source.avatarScale, 0.75, 1.5) !== undefined ? { avatarScale: source.avatarScale } : {}),
-  };
+  const selected = templateId.safeParse(asObject(value).templateId);
+  return { ...(selected.success ? templateDesign(selected.data) : {}), ...validFields(value, designSchema.shape) };
 }
 
 function normalizeNodeStyles(value: unknown) {
   const source = asObject(value); const result: JsonObject = {};
   for (const [id, raw] of Object.entries(source)) {
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(id)) continue;
-    const style = asObject(raw); const safe: JsonObject = {};
-    if (FONT_IDS.includes(style.fontFamily as typeof FONT_IDS[number])) safe.fontFamily = style.fontFamily;
-    const color = colorValue(style.color); if (color) safe.color = color;
-    const fontSize = numberValue(style.fontSize, 8, 48); if (fontSize !== undefined) safe.fontSize = fontSize;
-    if ([400, 500, 600, 700, 800].includes(style.fontWeight as number)) safe.fontWeight = style.fontWeight;
-    const marginBottom = numberValue(style.marginBottom, 0, 40); if (marginBottom !== undefined) safe.marginBottom = marginBottom;
-    if (typeof style.accent === 'boolean') safe.accent = style.accent;
+    const safe = validFields(raw, nodeStyleSchema.shape);
     if (Object.keys(safe).length) result[id] = safe;
   }
   return result;

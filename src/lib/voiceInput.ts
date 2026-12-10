@@ -1,18 +1,5 @@
 export const VOICE_CONSENT_VERSION = 'v1';
 export const VOICE_CONSENT_STORAGE_KEY = `easy-resume-voice-consent-${VOICE_CONSENT_VERSION}`;
-export const VOICE_CONSENT_KEY = VOICE_CONSENT_STORAGE_KEY;
-
-export type VoiceRecognitionError =
-  | 'aborted'
-  | 'audio-capture'
-  | 'language-not-supported'
-  | 'network'
-  | 'no-speech'
-  | 'not-allowed'
-  | 'service-not-allowed'
-  | 'unsupported'
-  | 'start-failed'
-  | string;
 
 /** Replace the selected range while preserving the text before and after it. */
 export function replaceTextSelection(
@@ -26,11 +13,7 @@ export function replaceTextSelection(
   return `${text.slice(0, start)}${replacement}${text.slice(end)}`;
 }
 
-/** Compatibility alias used by callers that describe the operation as insertion. */
-export const insertAtSelection = replaceTextSelection;
-export const replaceSelection = replaceTextSelection;
-
-export function mapVoiceRecognitionError(error: VoiceRecognitionError): string {
+export function mapVoiceRecognitionError(error: string): string {
   switch (error) {
     case 'not-allowed':
     case 'service-not-allowed':
@@ -52,8 +35,6 @@ export function mapVoiceRecognitionError(error: VoiceRecognitionError): string {
   }
 }
 
-export const getVoiceErrorMessage = mapVoiceRecognitionError;
-
 export function hasVoiceConsent(storage: Storage | null | undefined = getStorage()): boolean {
   if (!storage) return false;
   try {
@@ -62,8 +43,6 @@ export function hasVoiceConsent(storage: Storage | null | undefined = getStorage
     return false;
   }
 }
-
-export const isVoiceConsentGranted = hasVoiceConsent;
 
 export function saveVoiceConsent(storage: Storage | null | undefined = getStorage()): boolean {
   if (!storage) return false;
@@ -74,8 +53,6 @@ export function saveVoiceConsent(storage: Storage | null | undefined = getStorag
     return false;
   }
 }
-
-export const recordVoiceConsent = saveVoiceConsent;
 
 export function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | undefined {
   if (typeof globalThis === 'undefined') return undefined;
