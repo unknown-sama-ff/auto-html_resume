@@ -1,0 +1,25 @@
+{
+  "name": "easy-resume-promo-video",
+  "version": "2.0.0",
+  "description": "Easy Resume editorial promotional film",
+  "scripts": {
+    "start": "remotion studio",
+    "generate-score": "node scripts/generate-score.mjs",
+    "generate-voice": "pwsh -NoProfile -File scripts/generate-google-voice.ps1",
+    "mix-voice": "node scripts/mix-narration.mjs",
+    "export-narrated": "node scripts/export-narrated.mjs",
+    "render-narrated": "remotion render src/index.ts EasyResumePromo out/easy-resume-promo-narrated.mp4 --codec h264 --crf 18",
+    "render": "remotion render src/index.ts EasyResumePromo out/easy-resume-promo.mp4 --codec h264 --crf 18",
+    "render-hq": "remotion render src/index.ts EasyResumePromo out/easy-resume-promo.mp4 --codec h264 --crf 16 --concurrency 2"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "^4.0.232",
+    "@remotion/cli": "^4.0.232",
+    "@types/node": "^22.8.6",
+    "@types/react": "^18.3.11",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.232",
+    "typescript": "^5.6.3"
+  }
+}

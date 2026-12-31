@@ -1,0 +1,20 @@
+{
+  "provider": "Google Translate TTS",
+  "language": "zh-CN",
+  "duration": 75,
+  "cues": [
+    { "id": "01", "text": "你做过很多事。", "scene": "opening" },
+    { "id": "02b", "text": "项目、课程、实习，那些认真完成的事。", "scene": "opening" },
+    { "id": "03b", "text": "只是，还没被看见。", "scene": "opening" },
+    { "id": "04", "text": "易简历，从理解你的经历开始。", "scene": "alignment" },
+    { "id": "05", "text": "把项目研究、协作推进、数据复盘，和目标岗位真正关心的能力，对齐在一起。", "scene": "alignment" },
+    { "id": "06", "text": "先提供真实材料，再让 AI 帮你整理相关信息。", "scene": "workflow" },
+    { "id": "07", "text": "每一条匹配，都有依据；每一次改写，都由你确认。", "scene": "workflow" },
+    { "id": "08", "text": "你可以继续编辑，保留自己的判断。", "scene": "workflow" },
+    { "id": "09", "text": "从一份经历，生成不同岗位的清晰表达。", "scene": "workflow" },
+    { "id": "10", "text": "每个岗位独立保存，版本随时回看，完成后导出 HTML 或 PDF。", "scene": "workflow" },
+    { "id": "11", "text": "经历属于你。", "scene": "closing" },
+    { "id": "12", "text": "如何呈现，也由你决定。", "scene": "closing" },
+    { "id": "13", "text": "打开易简历，开始创建。", "scene": "closing" }
+  ]
+}

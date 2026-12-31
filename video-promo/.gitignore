@@ -1,0 +1,11 @@
+/.uv-cache/
+/.tmp/
+/node_modules/
+/out/*
+!/out/easy-resume-narration.srt
+!/out/narration-timing.json
+/public/audio/*.wav
+/public/audio/*.mp3
+/public/audio/voice-clips/02.mp3
+/public/audio/voice-clips/03.mp3
+/video-promo/

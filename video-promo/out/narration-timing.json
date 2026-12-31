@@ -1,0 +1,110 @@
+{
+  "provider": "Google Translate TTS",
+  "duration": 75,
+  "cues": [
+    {
+      "id": "01",
+      "text": "你做过很多事。",
+      "scene": "opening",
+      "start": 1.4,
+      "end": 3,
+      "tempo": 1.162
+    },
+    {
+      "id": "02b",
+      "text": "项目、课程、实习，那些认真完成的事。",
+      "scene": "opening",
+      "start": 3.38,
+      "end": 8.376,
+      "tempo": 1.162
+    },
+    {
+      "id": "03b",
+      "text": "只是，还没被看见。",
+      "scene": "opening",
+      "start": 8.756,
+      "end": 11.101,
+      "tempo": 1.162
+    },
+    {
+      "id": "04",
+      "text": "易简历，从理解你的经历开始。",
+      "scene": "alignment",
+      "start": 12.1,
+      "end": 15.833,
+      "tempo": 1.038
+    },
+    {
+      "id": "05",
+      "text": "把项目研究、协作推进、数据复盘，和目标岗位真正关心的能力，对齐在一起。",
+      "scene": "alignment",
+      "start": 16.213,
+      "end": 25.893,
+      "tempo": 1.038
+    },
+    {
+      "id": "06",
+      "text": "先提供真实材料，再让 AI 帮你整理相关信息。",
+      "scene": "workflow",
+      "start": 28.1,
+      "end": 32.607,
+      "tempo": 1.279
+    },
+    {
+      "id": "07",
+      "text": "每一条匹配，都有依据；每一次改写，都由你确认。",
+      "scene": "workflow",
+      "start": 32.987,
+      "end": 38.134,
+      "tempo": 1.279
+    },
+    {
+      "id": "08",
+      "text": "你可以继续编辑，保留自己的判断。",
+      "scene": "workflow",
+      "start": 38.514,
+      "end": 41.779,
+      "tempo": 1.279
+    },
+    {
+      "id": "09",
+      "text": "从一份经历，生成不同岗位的清晰表达。",
+      "scene": "workflow",
+      "start": 42.159,
+      "end": 46.089,
+      "tempo": 1.279
+    },
+    {
+      "id": "10",
+      "text": "每个岗位独立保存，版本随时回看，完成后导出 HTML 或 PDF。",
+      "scene": "workflow",
+      "start": 46.469,
+      "end": 53.599,
+      "tempo": 1.279
+    },
+    {
+      "id": "11",
+      "text": "经历属于你。",
+      "scene": "closing",
+      "start": 57.4,
+      "end": 58.975,
+      "tempo": 1
+    },
+    {
+      "id": "12",
+      "text": "如何呈现，也由你决定。",
+      "scene": "closing",
+      "start": 61.5,
+      "end": 64.512,
+      "tempo": 1
+    },
+    {
+      "id": "13",
+      "text": "打开易简历，开始创建。",
+      "scene": "closing",
+      "start": 68.2,
+      "end": 71.477,
+      "tempo": 1
+    }
+  ]
+}
