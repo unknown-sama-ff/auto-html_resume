@@ -98,18 +98,37 @@ async function readIndexedPayload<T>(): Promise<PersistedState<T> | null> {
   }
 }
 
-export async function loadWorkspace<T>(): Promise<T | null> {
+export type WorkspaceStorageSource = 'indexeddb' | 'localStorage' | 'empty';
+
+export type LoadedWorkspace<T> = {
+  value: T | null;
+  source: WorkspaceStorageSource;
+};
+
+type SourcedPayload<T> = {
+  payload: PersistedState<T>;
+  source: Exclude<WorkspaceStorageSource, 'empty'>;
+};
+
+export async function loadWorkspaceWithMeta<T>(): Promise<LoadedWorkspace<T>> {
   await saveQueue;
   const results = await Promise.allSettled([
-    readIndexedPayload<T>(),
-    Promise.resolve().then(() => readLocalPayload<T>()),
+    readIndexedPayload<T>().then((payload): SourcedPayload<T> | null => (payload ? { payload, source: 'indexeddb' } : null)),
+    Promise.resolve().then(() => readLocalPayload<T>()).then((payload): SourcedPayload<T> | null => (payload ? { payload, source: 'localStorage' } : null)),
   ]);
-  const available = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+  const available = results.flatMap(result => (result.status === 'fulfilled' && result.value ? [result.value] : []));
   if (available.length) {
-    const latest = available.reduce((selected, candidate) => Date.parse(candidate.updatedAt) > Date.parse(selected.updatedAt) ? candidate : selected);
-    latestTimestamp = Math.max(latestTimestamp, Date.parse(latest.updatedAt));
-    return latest.value;
+    const latest = available.reduce((selected, candidate) =>
+      Date.parse(candidate.payload.updatedAt) > Date.parse(selected.payload.updatedAt) ? candidate : selected
+    );
+    latestTimestamp = Math.max(latestTimestamp, Date.parse(latest.payload.updatedAt));
+    return { value: latest.payload.value, source: latest.source };
   }
   if (results.some(result => result.status === 'rejected')) throw new Error('本地资料读取失败，请重试或从已下载的备份恢复。');
-  return null;
+  return { value: null, source: 'empty' };
+}
+
+export async function loadWorkspace<T>(): Promise<T | null> {
+  const loaded = await loadWorkspaceWithMeta<T>();
+  return loaded.value;
 }
