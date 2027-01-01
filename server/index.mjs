@@ -13,14 +13,20 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { parseAiTimeoutMs } from '../shared/requestTimeout.ts';
 import { appVersion, DIAGNOSTICS_VERSION, requestDiagnostics, logAiFailure } from './diagnostics.mjs';
+import { createRequestRateLimiter, DEFAULT_MAX_RATE_LIMIT_KEYS, DEFAULT_RATE_WINDOW_MS, parseMaxRateLimitKeys } from './rateLimit.mjs';
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(rootDir, '..', 'dist');
-const rateWindowMs = 60_000;
+const rateWindowMs = DEFAULT_RATE_WINDOW_MS;
 const maxRequestsPerWindow = Number(process.env.AI_RATE_LIMIT || 12);
-const requestLog = new Map();
+const maxRateLimitKeys = parseMaxRateLimitKeys(process.env.AI_RATE_LIMIT_MAX_KEYS, DEFAULT_MAX_RATE_LIMIT_KEYS);
+const requestRateLimiter = createRequestRateLimiter({
+  windowMs: rateWindowMs,
+  maxRequests: maxRequestsPerWindow,
+  maxKeys: maxRateLimitKeys,
+});
 
 app.use((request,response,next)=>{
   const forwardedHost=process.env.RAILWAY_ENVIRONMENT_ID?request.get('X-Forwarded-Host'):undefined;
@@ -69,12 +75,8 @@ async function assertSafeDestination(url) {
 }
 
 function assertRateLimit(request) {
-  const key = request.ip || request.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const recent = (requestLog.get(key) || []).filter((timestamp) => now - timestamp < rateWindowMs);
-  if (recent.length >= maxRequestsPerWindow) throw new Error('AI 请求过于频繁，请稍后再试');
-  recent.push(now);
-  requestLog.set(key, recent);
+  const key = request.ip || request.socket?.remoteAddress || 'unknown';
+  requestRateLimiter.assertAllowed(key);
 }
 
 function resolveProviderConfig(config = {}) {
