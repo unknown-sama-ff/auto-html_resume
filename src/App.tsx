@@ -4,8 +4,8 @@ import { initialResume, fallbackPresets } from './data';
 import { resumeSchema } from '../shared/contracts';
 import { AUTHOR_PRESET_ID, AUTHOR_PRESET_LABEL } from '../shared/modelOptions';
 import { applyPatch, cloneResume, getNodeMeta, requestAIEdit, updateContent } from './lib/ai';
-import { emptyWorkspace, makeVersion, migrateWorkspace, workspaceReducer } from './lib/workspace';
-import { loadWorkspace, saveWorkspace } from './lib/storage';
+import { emptyWorkspace, hydrateLoadedWorkspace, makeVersion, workspaceReducer } from './lib/workspace';
+import { loadWorkspaceWithMeta, saveWorkspace } from './lib/storage';
 import { createBackupBlob, mergeBackupImport } from './lib/backup';
 import { getNewRoleProfile } from './lib/newRole';
 import { readMaterial } from './lib/materials';
@@ -41,6 +41,7 @@ export default function App(){
   useEffect(()=>{stateRef.current=state;},[state]);
   const [hydrated,setHydrated]=useState(false);const [loadError,setLoadError]=useState('');const [loadAttempt,setLoadAttempt]=useState(0);const [view,setView]=useState<View>('home');
   const saveRevision=useRef(0);
+  const lastPersistedStateRef=useRef<WorkspaceState|null>(null);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{try{return localStorage.getItem('folio-sidebar')!=='expanded';}catch{return true;}});
   const [scale,setScale]=useState(.85);const [fullscreen,setFullscreen]=useState(false);
   const [selectedId,setSelectedId]=useState<string|null>(null);const [chat,setChat]=useState('');
@@ -71,17 +72,25 @@ export default function App(){
   const previewResume=useMemo(()=>active&&pending&&previewSuggestion&&pending.versionId===active.id?applyPatch(active.resume,pending.patch):active?.resume,[active,pending,previewSuggestion]);
   useEffect(()=>{
     let cancelled=false;
-    void loadWorkspace<unknown>().then(raw=>{
+    void loadWorkspaceWithMeta<unknown>().then(loaded=>{
       if(cancelled)return;
-      const workspace=migrateWorkspace(raw);stateRef.current=workspace;
+      const {workspace,needsPersist}=hydrateLoadedWorkspace(loaded);
+      stateRef.current=workspace;
+      if(needsPersist){
+        lastPersistedStateRef.current=null;
+      }else{
+        lastPersistedStateRef.current=workspace;
+        setLastSavedState(workspace);
+        setSaveError('');
+      }
       dispatch({type:'hydrate',state:workspace});setHydrated(true);
     }).catch(()=>{if(!cancelled)setLoadError('请重试。读取成功前暂停编辑与保存，以免覆盖已有内容。');});
     return()=>{cancelled=true;};
   },[loadAttempt]);
   useEffect(()=>{
-    if(!hydrated)return;
+    if(!hydrated||lastPersistedStateRef.current===state)return;
     const revision=++saveRevision.current;
-    void saveWorkspace(state).then(()=>{if(revision===saveRevision.current){setLastSavedState(state);setSaveError('');}}).catch(()=>{if(revision===saveRevision.current)setSaveError('保存失败：浏览器空间不足，请先下载备份');});
+    void saveWorkspace(state).then(()=>{if(revision===saveRevision.current){lastPersistedStateRef.current=state;setLastSavedState(state);setSaveError('');}}).catch(()=>{if(revision===saveRevision.current)setSaveError('保存失败：浏览器空间不足，请先下载备份');});
   },[state,hydrated]);
   useEffect(()=>{try{localStorage.setItem('folio-sidebar',sidebarCollapsed?'collapsed':'expanded');}catch{/* Sidebar preferences can be used without browser storage. */}},[sidebarCollapsed]);
   useEffect(()=>{const controller=new AbortController();void fetch('/api/ai/presets',{signal:controller.signal}).then(r=>r.ok?r.json():null).then((data:unknown)=>{if(!Array.isArray(data))return;const author=data.find(item=>isModelPreset(item)&&item.id===AUTHOR_PRESET_ID);if(!isModelPreset(author))return;setPresets([{...author,label:AUTHOR_PRESET_LABEL}]);}).catch(()=>undefined);return()=>controller.abort();},[]);
@@ -246,6 +255,7 @@ export default function App(){
     try { await saveWorkspace(workspace); }
     catch { setSaveError('备份恢复保存失败，请检查浏览器空间后重试');throw new Error('本地保存失败，备份尚未恢复。请检查浏览器可用空间后重试，当前简历已保留。'); }
     setSelectedId(null);setChat('');setFullscreen(false);
+    lastPersistedStateRef.current=workspace;
     stateRef.current=workspace;dispatch({type:'hydrate',state:workspace});setLastSavedState(workspace);setSaveError('');
     setSourceVersion(null);setSourceProfile(null);setView('workspace');setSidebarCollapsed(true);setShowBackup(false);setError('');
     setNotice(`已恢复 ${importedCount} 份简历，可在“我的简历”中选择并继续编辑。`);

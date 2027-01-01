@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { resumeSchema, reportSchema } from '../../shared/contracts';
+import type { LoadedWorkspace, WorkspaceStorageSource } from './storage';
 import type { WorkspaceState, ResumeVersion, ResumeData, GenerationResult } from '../types';
 const messageSchema = z.object({ id: z.string(), role: z.enum(['assistant', 'user']), content: z.string(), meta: z.string().optional() });
 const operationSchema = z.object({ id: z.string(), label: z.string(), source: z.enum(['manual', 'ai', 'restore']), createdAt: z.string(), before: resumeSchema, after: resumeSchema });
@@ -50,13 +51,57 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     return version;
   }) };
 }
-export function migrateWorkspace(raw: unknown): WorkspaceState {
+export type MigratedWorkspace = {
+  workspace: WorkspaceState;
+  migrated: boolean;
+};
+
+export type HydratedWorkspace = {
+  workspace: WorkspaceState;
+  source: WorkspaceStorageSource;
+  migrated: boolean;
+  needsPersist: boolean;
+};
+
+function isSameWorkspaceValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index += 1) {
+      if (!isSameWorkspaceValue(a[index], b[index])) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key of Object.keys(left)) {
+    if (left[key] === undefined) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key) || !isSameWorkspaceValue(left[key], right[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key of Object.keys(right)) {
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
+}
+
+export function migrateWorkspaceWithMeta(raw: unknown): MigratedWorkspace {
+  if (raw === null || raw === undefined) return { workspace: structuredClone(emptyWorkspace), migrated: false };
   const current = workspaceSchema.safeParse(raw);
-  if (current.success) return { ...current.data, activeVersionId: current.data.versions.some(v => v.id === current.data.activeVersionId) ? current.data.activeVersionId : current.data.versions[0]?.id ?? null };
+  if (current.success) {
+    const activeVersionId = current.data.versions.some(v => v.id === current.data.activeVersionId)
+      ? current.data.activeVersionId
+      : current.data.versions[0]?.id ?? null;
+    const workspace: WorkspaceState = { ...current.data, activeVersionId };
+    return { workspace, migrated: !isSameWorkspaceValue(raw, workspace) };
+  }
   // V1 stored only one document, or an optional per-version map. Never invent missing historical documents.
-  if (!raw || typeof raw !== 'object' || !('resume' in raw)) return structuredClone(emptyWorkspace);
+  if (typeof raw !== 'object' || !('resume' in raw)) return { workspace: structuredClone(emptyWorkspace), migrated: true };
   const oldResume = resumeSchema.safeParse(raw.resume);
-  if (!oldResume.success) return structuredClone(emptyWorkspace);
+  if (!oldResume.success) return { workspace: structuredClone(emptyWorkspace), migrated: true };
   const id = 'activeVersionId' in raw && typeof raw.activeVersionId === 'string' ? raw.activeVersionId : 'legacy';
   const docs: Record<string, unknown> = 'resumeByVersion' in raw && raw.resumeByVersion && typeof raw.resumeByVersion === 'object' ? { ...raw.resumeByVersion } : {};
   docs[id] = oldResume.data;
@@ -66,5 +111,17 @@ export function migrateWorkspace(raw: unknown): WorkspaceState {
     const restored = makeVersion({ resume: parsed.data, jobTitle: parsed.data.role || '旧版简历', report: { summary: '旧版未保存实际岗位分析，请用新资料重新生成。', requirements: [] }, warnings: [] });
     return [{ ...restored, id: oldId, title: `${parsed.data.name} · 旧版恢复`, report: null }];
   });
-  return { schemaVersion: 2, versions, activeVersionId: id };
+  return { workspace: { schemaVersion: 2, versions, activeVersionId: id }, migrated: true };
+}
+
+export function migrateWorkspace(raw: unknown): WorkspaceState {
+  return migrateWorkspaceWithMeta(raw).workspace;
+}
+
+export function hydrateLoadedWorkspace(loaded: LoadedWorkspace<unknown>): HydratedWorkspace {
+  if (loaded.source === 'empty') {
+    return { workspace: structuredClone(emptyWorkspace), source: 'empty', migrated: false, needsPersist: false };
+  }
+  const { workspace, migrated } = migrateWorkspaceWithMeta(loaded.value);
+  return { workspace, source: loaded.source, migrated, needsPersist: loaded.source === 'localStorage' || migrated };
 }
