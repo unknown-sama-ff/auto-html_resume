@@ -4,10 +4,18 @@ export type PersistedState<T> = {
   updatedAt: string;
 };
 
+type PendingSave = {
+  payload: PersistedState<unknown>;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (reason: unknown) => void;
+};
+
 const DB_NAME = 'folio-atelier';
 const STORE_NAME = 'workspace';
 const STATE_KEY = 'resume-editor-state';
-let saveQueue: Promise<void> = Promise.resolve();
+let activeSave: Promise<void> | null = null;
+let pendingSave: PendingSave | null = null;
 let latestTimestamp = 0;
 
 function openDb(): Promise<IDBDatabase> {
@@ -53,13 +61,64 @@ async function writeWorkspace<T>(payload: PersistedState<T>): Promise<void> {
   } catch { /* The IndexedDB commit succeeded; an unavailable fallback must not turn it into a save failure. */ }
 }
 
+function createDeferred(): {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (reason: unknown) => void;
+} {
+  let resolve!: () => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function promoteNextSave(): void {
+  const next = pendingSave;
+  if (!next) {
+    activeSave = null;
+    return;
+  }
+  pendingSave = null;
+  runActiveSave(next.payload, next.resolve, next.reject);
+}
+
+function runActiveSave(
+  payload: PersistedState<unknown>,
+  resolve: () => void,
+  reject: (reason: unknown) => void,
+): void {
+  const writing = writeWorkspace(payload);
+  activeSave = writing.then(
+    () => {
+      promoteNextSave();
+      resolve();
+    },
+    (error: unknown) => {
+      promoteNextSave();
+      reject(error);
+    },
+  );
+}
+
 export function saveWorkspace<T>(value: T): Promise<void> {
   latestTimestamp = Math.max(Date.now(), latestTimestamp + 1);
   const payload: PersistedState<T> = { key: STATE_KEY, value, updatedAt: new Date(latestTimestamp).toISOString() };
-  const saving = saveQueue.then(() => writeWorkspace(payload));
-  // Keep every save ordered, including backup restoration, while allowing recovery after a failed write.
-  saveQueue = saving.catch(() => undefined);
-  return saving;
+  // Start immediately when idle (0ms delay); coalesce superseded writes into a single pending slot while a write is in flight.
+  if (!activeSave) {
+    const deferred = createDeferred();
+    runActiveSave(payload, deferred.resolve, deferred.reject);
+    return deferred.promise;
+  }
+  if (!pendingSave) {
+    const deferred = createDeferred();
+    pendingSave = { payload, ...deferred };
+  } else {
+    pendingSave.payload = payload;
+  }
+  return pendingSave.promise;
 }
 
 function parsePayload<T>(raw: unknown): PersistedState<T> | null {
@@ -111,7 +170,9 @@ type SourcedPayload<T> = {
 };
 
 export async function loadWorkspaceWithMeta<T>(): Promise<LoadedWorkspace<T>> {
-  await saveQueue;
+  while (activeSave || pendingSave) {
+    await (pendingSave?.promise ?? activeSave)?.catch(() => undefined);
+  }
   const results = await Promise.allSettled([
     readIndexedPayload<T>().then((payload): SourcedPayload<T> | null => (payload ? { payload, source: 'indexeddb' } : null)),
     Promise.resolve().then(() => readLocalPayload<T>()).then((payload): SourcedPayload<T> | null => (payload ? { payload, source: 'localStorage' } : null)),

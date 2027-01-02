@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadWorkspace, saveWorkspace } from '../src/lib/storage';
+import { loadWorkspace, loadWorkspaceWithMeta, saveWorkspace } from '../src/lib/storage';
 
 const STATE_KEY = 'resume-editor-state';
 type Document = { name: string };
@@ -246,5 +246,134 @@ test('browsers without IndexedDB can create and reload workspaces using localSto
     assert.equal(await loadWorkspace<Document>(), null);
     await saveWorkspace({ name: 'local only' });
     assert.deepEqual(await loadWorkspace<Document>(), { name: 'local only' });
+  });
+});
+
+test('coalesces superseded concurrent saves behind an in-flight write and preserves monotonic timestamps', async () => {
+  await withStorage(async ({ state }) => {
+    const firstGate = gate();
+    state.gates.push(firstGate);
+    const saves = [
+      saveWorkspace({ name: 'v1' }),
+      saveWorkspace({ name: 'v2' }),
+      saveWorkspace({ name: 'v3' }),
+      saveWorkspace({ name: 'v4' }),
+      saveWorkspace({ name: 'v5' }),
+    ];
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.startedWrites.length, 1);
+    assert.equal(state.startedWrites[0].value.name, 'v1');
+    assert.equal(state.maximumWrites, 1);
+    firstGate.release();
+    await Promise.all(saves);
+    assert.equal(state.startedWrites.length, 2);
+    assert.equal(state.finishedWrites.length, 2);
+    assert.deepEqual(state.startedWrites.map(entry => entry.value.name), ['v1', 'v5']);
+    assert.deepEqual(state.finishedWrites.map(entry => entry.value.name), ['v1', 'v5']);
+    assert.equal(state.maximumWrites, 1);
+    assert.ok(Date.parse(state.finishedWrites[1].updatedAt) > Date.parse(state.finishedWrites[0].updatedAt));
+    assert.deepEqual(await loadWorkspace<Document>(), { name: 'v5' });
+  });
+});
+
+test('rejected in-flight save still promotes coalesced pending writes with zero unhandled rejections', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    await withStorage(async ({ state }) => {
+      const firstGate = gate();
+      state.gates.push(firstGate);
+      state.writeError = new Error('v1 idb failed');
+      state.localWriteError = new Error('v1 fallback failed');
+      const p1 = saveWorkspace({ name: 'v1' });
+      const p2 = saveWorkspace({ name: 'v2' });
+      const p3 = saveWorkspace({ name: 'v3' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(state.startedWrites.length, 1);
+
+      // Clear IndexedDB error before v3 is promoted while keeping v1's fallback failure active.
+      state.writeError = null;
+      const firstRejection = assert.rejects(() => p1, /v1 fallback failed/);
+      firstGate.release();
+      await Promise.all([firstRejection, p2, p3]);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.deepEqual(state.startedWrites.map(entry => entry.value.name), ['v1', 'v3']);
+      assert.deepEqual(state.finishedWrites.map(entry => entry.value.name), ['v3']);
+      assert.equal(state.maximumWrites, 1);
+      assert.deepEqual(await loadWorkspace<Document>(), { name: 'v3' });
+      assert.equal(unhandled.length, 0);
+    });
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('subsequent save recovers cleanly after a coalesced pending batch rejects', async () => {
+  await withStorage(async ({ state }) => {
+    const firstGate = gate();
+    const secondGate = gate();
+    state.gates.push(firstGate, secondGate);
+    const p1 = saveWorkspace({ name: 'v1' });
+    const p2 = saveWorkspace({ name: 'v2' });
+    const p3 = saveWorkspace({ name: 'v3' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.startedWrites.length, 1);
+
+    state.writeError = new Error('v3 idb failed');
+    state.localWriteError = new Error('v3 fallback failed');
+    const p2Rejection = assert.rejects(() => p2, /v3 fallback failed/);
+    const p3Rejection = assert.rejects(() => p3, /v3 fallback failed/);
+    firstGate.release();
+    await p1;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(state.startedWrites.map(entry => entry.value.name), ['v1', 'v3']);
+    secondGate.release();
+    await Promise.all([p2Rejection, p3Rejection]);
+    assert.deepEqual(state.finishedWrites.map(entry => entry.value.name), ['v1']);
+
+    state.writeError = null;
+    state.localWriteError = null;
+    await saveWorkspace({ name: 'v4' });
+    assert.equal(state.maximumWrites, 1);
+    assert.deepEqual(state.finishedWrites.map(entry => entry.value.name), ['v1', 'v4']);
+    assert.deepEqual(await loadWorkspace<Document>(), { name: 'v4' });
+  });
+});
+
+test('loadWorkspaceWithMeta waits for both in-flight and coalesced pending saves before reading', async () => {
+  await withStorage(async ({ state }) => {
+    const firstGate = gate();
+    const secondGate = gate();
+    state.gates.push(firstGate, secondGate);
+    const p1 = saveWorkspace({ name: 'v1' });
+    const p2 = saveWorkspace({ name: 'v2' });
+    const p3 = saveWorkspace({ name: 'v3' });
+    await new Promise(resolve => setImmediate(resolve));
+
+    let readFinished = false;
+    const loadedPromise = loadWorkspaceWithMeta<Document>().then(result => {
+      readFinished = true;
+      return result;
+    });
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(readFinished, false);
+
+    // Releasing v1 atomically promotes v3; load must still wait until v3 completes.
+    firstGate.release();
+    await p1;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(readFinished, false);
+    assert.deepEqual(state.startedWrites.map(entry => entry.value.name), ['v1', 'v3']);
+
+    secondGate.release();
+    await Promise.all([p2, p3]);
+    const loaded = await loadedPromise;
+    assert.equal(readFinished, true);
+    assert.equal(loaded.source, 'indexeddb');
+    assert.deepEqual(loaded.value, { name: 'v3' });
+    assert.equal(state.maximumWrites, 1);
   });
 });
